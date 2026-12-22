@@ -366,7 +366,7 @@
   }
   function startPolling() {
     clearInterval(pollT);
-    pollT = setInterval(() => { if (document.visibilityState === 'visible' && Drive.connected()) syncNow(); }, 20000);
+    pollT = setInterval(() => { if (!Drive.connected()) { clearInterval(pollT); showDriveButtons(); return; } if (document.visibilityState === 'visible') syncNow(); }, 20000);
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Drive.connected()) syncNow(); });
   function showDriveButtons() {
@@ -375,6 +375,17 @@
     $('#driveConnect').disabled = on; $('#driveSyncNow').hidden = !on; $('#driveDisconnect').hidden = !on;
     if (!on) setSync('off', localStorage.getItem('collage-driveWanted') ? '드라이브 다시 연결 필요' : '기기에 저장');
   }
+  /* 구글 로그인은 약 1시간 뒤 풀려요. 정창실처럼, 전에 연결한 기기면 화면을 누르거나 글자를 칠 때 조용히 다시 이어요 */
+  let silentAt = 0;
+  async function silentReconnect(e) {
+    if (e.target?.closest?.('#driveBox, #syncStatus')) return;
+    if (!localStorage.getItem('collage-driveWanted') || !Drive.ready || Drive.connected() || !navigator.onLine || Date.now() - silentAt < 60000) return;
+    silentAt = Date.now();
+    try { await Drive.reconnect(); showDriveButtons(); await syncNow(); startPolling(); } catch (err) { console.warn(err); showDriveButtons(); }
+  }
+  ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, silentReconnect, { capture: true, passive: true }));
+  $('#syncStatus').style.cursor = 'pointer'; $('#syncStatus').title = '눌러서 드라이브 연결 · 지금 맞추기';
+  $('#syncStatus').onclick = () => { if (Drive.connected()) syncNow(); else $('#driveConnect').click(); };
   $('#clientId').value = S.clientId;
   $('#clientId').onchange = (e) => { S.clientId = e.target.value.trim(); localStorage.setItem('collage-clientId', S.clientId); };
   $('#driveConnect').onclick = async () => {

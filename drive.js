@@ -107,5 +107,5 @@ const Drive = (() => {
     // revoke는 하지 않음: 정창실·모아모아·프롬프트 스튜디오와 같은 클라이언트 ID라서 그 앱들 연결까지 끊길 수 있어요
     token = null; expiry = 0; sessionStorage.removeItem('collage-gtoken'); S.dataFileId = null; S.version = null;
   }
-  return { init, connect: () => requestToken('consent'), ensureToken, connected, pull, push, uploadOriginal, uploadResult, download, disconnect, get ready() { return !!client; } };
+  return { init, connect: () => requestToken('consent'), reconnect: () => requestToken(''), ensureToken, connected, pull, push, uploadOriginal, uploadResult, download, disconnect, get ready() { return !!client; } };
 })();
