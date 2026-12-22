@@ -116,14 +116,14 @@ const Engine = (() => {
     }
     return cells;
   }
-  function strips(W, H, N) {
+  function strips(W, H, N, cut) {
     const cells = []; let x0 = 0;
-    for (let k = 0; k < N; k++) { const w = k === N - 1 ? W - x0 : Math.round(W / N); cells.push({ x: x0, y: 0, w, h: H }); x0 += w; }
+    for (let k = 0; k < N; k++) { const w = k === N - 1 ? W - x0 : Math.round(W * (cut[k + 1] - cut[k])); cells.push({ x: x0, y: 0, w, h: H }); x0 += w; }
     return cells;
   }
-  function bands(W, H, N) {
+  function bands(W, H, N, cut) {
     const cells = []; let y0 = 0;
-    for (let k = 0; k < N; k++) { const h = k === N - 1 ? H - y0 : Math.round(H / N); cells.push({ x: 0, y: y0, w: W, h }); y0 += h; }
+    for (let k = 0; k < N; k++) { const h = k === N - 1 ? H - y0 : Math.round(H * (cut[k + 1] - cut[k])); cells.push({ x: 0, y: y0, w: W, h }); y0 += h; }
     return cells;
   }
   function grid(W, H, N, aspect) {
@@ -136,40 +136,51 @@ const Engine = (() => {
     return cells;
   }
 
-  // 세로·가로 사진이 섞였을 때: 사진마다 제 비율만큼 폭을 주는 '맞춤 줄' 배치 (순서 유지, 덜 잘림)
-  const aspects = (items) => items.map((it) => it.img.width / it.img.height);
-  function isMixed(items) { const a = aspects(items); return Math.max(...a) / Math.min(...a) > 1.6; }
-  function justified(W, H, items) {
-    const a = aspects(items), N = a.length, vertical = false;
-    // vertical 캔버스는 '열' 단위로 같은 계산 (가로·세로를 바꿔서)
-    const L = vertical ? H : W, Lc = vertical ? W : H, ar = vertical ? a.map((v) => 1 / v) : a;
-    let best = null;
-    for (let R = 1; R <= N; R++) {
-      const total = ar.reduce((x, y) => x + y, 0), target = total / R, rows = [];
-      let cur = [], sum = 0;
-      for (let i = 0; i < N; i++) {
-        cur.push(i); sum += ar[i];
-        const left = N - i - 1, rowsLeft = R - rows.length - 1;
-        if ((sum >= target * 0.92 && rowsLeft > 0 && left >= rowsLeft) || left < rowsLeft + 1 && rowsLeft > 0 && left === rowsLeft) { rows.push(cur); cur = []; sum = 0; }
-      }
-      if (cur.length) rows.push(cur);
-      const hs = rows.map((r) => L / r.reduce((x, i) => x + ar[i], 0)), sumh = hs.reduce((x, y) => x + y, 0);
-      const cost = Math.abs(Math.log(Lc / sumh)) + rows.reduce((c, r, k) => c + 0, 0);
-      if (!best || cost < best.cost) best = { cost, rows, hs, sumh };
+  /* 가로(16:9)·세로(9:16) 사진이 섞였을 때: 사진마다 자기 비율에 가까운 칸을 주는 배치.
+     칸을 가로/세로로 나누는 방법을 여러 가지 만들어 보고, 덜 잘리고 크기가 고른 것을 고름. cells[k]는 k번째 사진의 칸 */
+  const aspOf = (it) => it.img.width / it.img.height;
+  const isMixed = (items) => { const a = items.map(aspOf); return Math.max(...a) / Math.min(...a) > 1.6; };
+  function pack(asp, R, seed, wA = 0.45, wO = 0.08, wB = 0.5) {
+    const N = asp.length, r = rng(seed * 31 + 7), idx = asp.map((_, i) => i);
+    const build = (ids, side) => {
+      if (ids.length === 1) return { k: ids[0], a: asp[ids[0]] };
+      const parts = Math.min(ids.length, 2 + Math.floor(r() * r() * 3)), cuts = new Set();
+      while (cuts.size < parts - 1) cuts.add(1 + Math.floor(r() * (ids.length - 1)));
+      const c = [0, ...[...cuts].sort((a, b) => a - b), ids.length], kids = [];
+      for (let i = 0; i < parts; i++) kids.push(build(ids.slice(c[i], c[i + 1]), !side));
+      return { side, kids, a: side ? kids.reduce((s, n) => s + n.a, 0) : 1 / kids.reduce((s, n) => s + 1 / n.a, 0) };
+    };
+    const lay = (n, x, y, w, h, out) => {
+      if (!n.kids) { out[n.k] = { x, y, w, h }; return out; }
+      const f = n.kids.map((c) => (n.side ? c.a : 1 / c.a)), t = f.reduce((s, v) => s + v, 0);
+      n.kids.forEach((c, i) => { const p = f[i] / t; if (n.side) { lay(c, x, y, w * p, h, out); x += w * p; } else { lay(c, x, y, w, h * p, out); y += h * p; } });
+      return out;
+    };
+    let best = null, bv = 1e9;
+    for (let t = 0; t < 2500; t++) {
+      const ids = idx.slice(), mixUp = t % 2;                 // 절반은 색 흐름 순서 그대로, 절반은 자리를 섞어서 시도
+      if (mixUp) for (let i = N - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+      const cells = lay(build(ids, r() < 0.5), 0, 0, R, 1, new Array(N));
+      let sum = 0, mx = 0, ar = 0, lo = 1e9, hi = 0;
+      cells.forEach((c, k) => { const e = Math.abs(Math.log(c.w / c.h / asp[k])); sum += e; mx = Math.max(mx, e); const s = c.w * c.h; ar += Math.log(s * N / R) ** 2; lo = Math.min(lo, s); hi = Math.max(hi, s); });
+      const v = sum / N + mx * 0.5 + Math.sqrt(ar / N) * wA + mixUp * wO + Math.max(0, Math.log(hi / lo / 3)) * wB;  // 가장 큰 칸이 가장 작은 칸의 3배를 넘으면 벌점
+      if (v < bv) { bv = v; best = cells; }
     }
-    const cells = new Array(N); let off = 0;
-    best.rows.forEach((r, k) => {
-      const rh = k === best.rows.length - 1 ? Lc - off : Math.round(best.hs[k] * Lc / best.sumh);
-      const tot = r.reduce((x, i) => x + ar[i], 0); let p = 0;
-      r.forEach((i, j) => {
-        const len = j === r.length - 1 ? L - p : Math.round(L * ar[i] / tot);
-        cells[i] = vertical ? { x: off, y: p, w: rh, h: len } : { x: p, y: off, w: len, h: rh };
-        p += len;
-      });
-      off += rh;
-    });
-    return cells;
+    return best;
   }
+  function packCells(W, H, items, seed, ratio) {
+    return pack(items.map(aspOf), ratio, seed).map((c) => {
+      const x = Math.round(c.x / ratio * W), y = Math.round(c.y * H);
+      return { x, y, w: Math.round((c.x + c.w) / ratio * W) - x, h: Math.round((c.y + c.h) * H) - y };
+    });
+  }
+  // 한 줄로 나눌 때 비율에 맞춘 경계(0~1). 섞이지 않았으면 똑같이 나눔
+  function cutsBy(items, mixed, tall) {
+    const f = items.map((it) => (mixed ? Math.pow(aspOf(it), tall ? -0.7 : 0.7) : 1)), t = f.reduce((a, b) => a + b, 0);
+    let s = 0; return [0, ...f.map((v) => (s += v) / t)];
+  }
+  // 화면을 꽉 채우는 바탕 사진: 섞였으면 작품과 방향이 같은 첫 사진 (억지로 키우지 않도록)
+  const baseIndex = (items, W, H) => (isMixed(items) ? Math.max(0, items.findIndex((it) => (aspOf(it) >= 1) === (W >= H))) : 0);
 
   /* ---------- 스타일 20가지 ---------- */
   // kind: 'region' = 경계 지도 방식(번짐·찢김·선 등), 그 밖은 직접 그리기
@@ -233,38 +244,44 @@ const Engine = (() => {
   }
 
   /* ---------- 경계 지도 방식 ---------- */
-  function regionCells(st, W, H, N, r, aspect, items) {
-    if (st.layout === 'strips') return strips(W, H, N);
-    if (items && isMixed(items)) return justified(W, H, items);
+  function regionCells(st, W, H, N, r, aspect, items, seed, ratio) {
+    if (st.layout === 'strips') {
+      if (isMixed(items) && H > W) return bands(W, H, N, cutsBy(items, true, true));   // 세로 작품 + 가로 사진: 좁은 세로 띠면 얼굴이 잘려서 가로 띠로
+      return strips(W, H, N, cutsBy(items, isMixed(items), false));
+    }
+    if (isMixed(items)) return packCells(W, H, items, seed, ratio);
     return st.layout === 'grid' ? grid(W, H, N, aspect) : stagger(W, H, N, r, aspect);
   }
-  function renderRegion(x, W, H, items, st, P, seed, out) {
+  function renderRegion(x, W, H, items, st, P, seed, out, ratio) {
+    const mixed = isMixed(items);
     const N = items.length, m = Math.min(W, H), r = rng(seed), nz = makeNoise(seed);
     const aspect = items.reduce((a, it) => a + it.img.width / it.img.height, 0) / N;
     const ds = Math.max(1, Math.round(Math.max(W, H) / 1400)), lw = Math.ceil(W / ds), lh = Math.ceil(H / ds);
     const label = new Int16Array(lw * lh);
     let cells, labelAt;
-    const warpA = (st.warp || 0) * P.warp * m, jag = (st.jag || 0) * m, fq = 1 / (m * 0.35), jq = 1 / (m * 0.012);
+    const warpA = (st.warp || 0) * P.warp * m * (mixed ? 0.5 : 1), jag = (st.jag || 0) * m, fq = 1 / (m * 0.35), jq = 1 / (m * 0.012);
 
     if (st.layout === 'diag') {
-      const ang = (r() < 0.5 ? -1 : 1) * (14 + r() * 10) * Math.PI / 180, ca = Math.cos(ang), sa = Math.sin(ang);
+      const flat = mixed && H > W;                        // 세로 작품 + 가로 사진: 눕힌 대각선
+      const ang = (r() < 0.5 ? -1 : 1) * (14 + r() * 10) * Math.PI / 180 + (flat ? Math.PI / 2 : 0), ca = Math.cos(ang), sa = Math.sin(ang);
       const proj = (px, py) => (px - W / 2) * ca + (py - H / 2) * sa;
       const ext = [proj(0, 0), proj(W, 0), proj(0, H), proj(W, H)], lo = Math.min(...ext), hi = Math.max(...ext);
-      labelAt = (px, py) => clamp(Math.floor((proj(px, py) - lo) / (hi - lo) * N), 0, N - 1);
+      const cut = cutsBy(items, mixed, flat);
+      labelAt = (px, py) => { const t = (proj(px, py) - lo) / (hi - lo); for (let k = 0; k < N - 1; k++) if (t < cut[k + 1]) return k; return N - 1; };
       cells = Array.from({ length: N }, (_, k) => {          // 띠의 가운데를 지나는 사각형(그림 배치용)
-        const t = lo + (k + 0.5) / N * (hi - lo), cx = W / 2 + t * ca, cy = H / 2 + t * sa, bw = (hi - lo) / N * 1.6;
+        const t = lo + (cut[k] + cut[k + 1]) / 2 * (hi - lo), cx = W / 2 + t * ca, cy = H / 2 + t * sa, bw = (hi - lo) * (cut[k + 1] - cut[k]) * 1.6;
         return { x: clamp(cx - bw, 0, W), y: 0, w: Math.min(W, bw * 2), h: H, cx, cy };
       });
     } else if (st.layout === 'voronoi') {
-      cells = isMixed(items) ? justified(W, H, items) : stagger(W, H, N, r, aspect);
-      const seeds = cells.map((c) => [c.x + c.w * (0.3 + r() * 0.4), c.y + c.h * (0.3 + r() * 0.4)]);
+      cells = isMixed(items) ? packCells(W, H, items, seed, ratio) : stagger(W, H, N, r, aspect);
+      const jt = mixed ? 0.16 : 0.4, seeds = cells.map((c) => [c.x + c.w * (0.5 + (r() - 0.5) * jt), c.y + c.h * (0.5 + (r() - 0.5) * jt)]);
       labelAt = (px, py) => { let b = 0, bd = 1e18; for (let k = 0; k < N; k++) { const dx = px - seeds[k][0], dy = py - seeds[k][1], d = dx * dx + dy * dy; if (d < bd) { bd = d; b = k; } } return b; };
     } else if (st.layout === 'wave') {
-      const vertical = H >= W; cells = vertical ? bands(W, H, N) : strips(W, H, N);
+      const vertical = H >= W, cut = cutsBy(items, mixed, vertical); cells = vertical ? bands(W, H, N, cut) : strips(W, H, N, cut);
       const amp = m * 0.06 * P.warp, ph = Array.from({ length: N }, () => r() * 6.28);
       labelAt = (px, py) => {
         const along = vertical ? py : px, across = vertical ? px : py, L = vertical ? H : W, A = vertical ? W : H;
-        for (let k = 0; k < N - 1; k++) { const b = (k + 1) * L / N + amp * Math.sin(across / A * 6.28 * 1.2 + ph[k]); if (along < b) return k; }
+        for (let k = 0; k < N - 1; k++) { const b = cut[k + 1] * L + amp * Math.sin(across / A * 6.28 * 1.2 + ph[k]); if (along < b) return k; }
         return N - 1;
       };
     } else if (st.layout === 'circles') {
@@ -278,7 +295,7 @@ const Engine = (() => {
       }
       labelAt = (px, py) => { for (let k = 0; k < N; k++) { const c = circ[k]; if ((px - c[0]) ** 2 + (py - c[1]) ** 2 < c[2] * c[2]) return k; } return -1; };
     } else {
-      cells = regionCells(st, W, H, N, r, aspect, items);
+      cells = regionCells(st, W, H, N, r, aspect, items, seed, ratio);
       labelAt = (px, py) => {
         for (let k = 0; k < N; k++) { const c = cells[k]; if (px >= c.x && px < c.x + c.w && py >= c.y && py < c.y + c.h) return k; }
         let b = 0, bd = 1e18;  // 캔버스 밖으로 흔들린 점은 가장 가까운 칸
@@ -329,7 +346,12 @@ const Engine = (() => {
       lx.globalCompositeOperation = 'source-over'; lx.clearRect(0, 0, W, H);
       let rx = c.x - pad, ry = c.y - pad, rw = c.w + pad * 2, rh = c.h + pad * 2;
       if (st.layout === 'diag') { rx = c.x; ry = c.y; rw = c.w; rh = c.h; }
-      if (st.layout === 'voronoi') { rx = c.x - c.w * 0.45; ry = c.y - c.h * 0.45; rw = c.w * 1.9; rh = c.h * 1.9; }
+      if (mixed && st.layout !== 'circles') {               // 섞였을 때: 실제로 보이는 모양에 딱 맞춰 그려서 덜 확대·덜 잘림
+        let x0 = lw, x1 = -1, y0 = lh, y1 = -1;
+        for (let j = 0; j < lh; j++) for (let i = 0; i < lw; i++) if (label[j * lw + i] === k) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
+        const f = feather * ds * 2;
+        if (x1 >= 0) { rx = Math.max(0, x0 * ds - f); ry = Math.max(0, y0 * ds - f); rw = Math.min(W, (x1 + 1) * ds + f) - rx; rh = Math.min(H, (y1 + 1) * ds + f) - ry; }
+      } else if (st.layout === 'voronoi') { rx = c.x - c.w * 0.45; ry = c.y - c.h * 0.45; rw = c.w * 1.9; rh = c.h * 1.9; }
       out.scales[k] = drawCover(lx, it.img, rx, ry, rw, rh, it.focus, it.zoom || 1);
       lx.globalCompositeOperation = 'destination-in'; lx.imageSmoothingQuality = 'high'; lx.drawImage(maskSrc, 0, 0, W, H);
       x.drawImage(layer, 0, 0);
@@ -394,8 +416,7 @@ const Engine = (() => {
   }
   function paperBg(x, W, H, color) { x.fillStyle = color; x.fillRect(0, 0, W, H); }
 
-  function scatterSlots(W, H, N, r, aspect, scaleUp) {
-    const cells = grid(W, H, N, aspect);
+  function scatterSlots(cells, r, scaleUp) {
     return cells.map((c) => {
       const w = c.w * scaleUp, h = c.h * scaleUp;
       return { cx: c.x + c.w / 2 + (r() - 0.5) * c.w * 0.18, cy: c.y + c.h / 2 + (r() - 0.5) * c.h * 0.18, w, h, rot: (r() - 0.5) * 0.28 };
@@ -418,17 +439,23 @@ const Engine = (() => {
     out.cells[k] = { x: s.cx - s.w / 2, y: s.cy - s.h / 2, w: s.w, h: s.h };
   }
 
-  function renderDirect(x, W, H, items, st, P, seed, out) {
+  function renderDirect(x, W, H, items, st, P, seed, out, ratio) {
+    const mixed = isMixed(items);
     const N = items.length, m = Math.min(W, H), r = rng(seed);
     const aspect = items.reduce((a, it) => a + it.img.width / it.img.height, 0) / N;
+    const gridCells = () => (mixed ? packCells(W, H, items, seed, ratio) : grid(W, H, N, aspect));
     out.cells = []; out.scales = [];
     switch (st.kind) {
       case 'double': {
-        out.scales[0] = drawCover(x, items[0].img, 0, 0, W, H, items[0].focus, items[0].zoom || 1); out.cells[0] = { x: 0, y: 0, w: W, h: H };
+        const b0 = baseIndex(items, W, H), it0 = items[b0];
+        out.scales[b0] = drawCover(x, it0.img, 0, 0, W, H, it0.focus, it0.zoom || 1); out.cells[b0] = { x: 0, y: 0, w: W, h: H };
         const lay = canvas(W, H), lx = lay.getContext('2d');
-        for (let k = 1; k < N; k++) {
+        for (let k = 0; k < N; k++) {
+          if (k === b0) continue;
           lx.globalCompositeOperation = 'source-over'; lx.clearRect(0, 0, W, H);
-          const cw = W * (0.55 + r() * 0.3), ch = H * (0.55 + r() * 0.3), cx = r() * (W - cw), cy = r() * (H - ch);
+          let cw = W * (0.55 + r() * 0.3), ch = H * (0.55 + r() * 0.3);
+          if (mixed) { const a = aspOf(items[k]); if (cw / ch > a) cw = Math.max(cw * 0.5, ch * a); else ch = Math.max(ch * 0.5, cw / a); }
+          const cx = r() * (W - cw), cy = r() * (H - ch);
           out.scales[k] = drawCover(lx, items[k].img, cx, cy, cw, ch, items[k].focus, items[k].zoom || 1);
           out.cells[k] = { x: cx, y: cy, w: cw, h: ch };
           const g = lx.createRadialGradient(cx + cw / 2, cy + ch / 2, Math.min(cw, ch) * 0.15, cx + cw / 2, cy + ch / 2, Math.max(cw, ch) * 0.62);
@@ -441,7 +468,7 @@ const Engine = (() => {
       }
       case 'polaroid': {
         bgBlur(x, W, H, items[0], m, `blur(${m * 0.035}px) brightness(0.5) saturate(1.1)`);
-        const slots = scatterSlots(W, H, N, r, aspect, 1.15);
+        const slots = scatterSlots(gridCells(), r, mixed ? 1.06 : 1.15);
         slots.forEach((s, k) => fitCard(s, items[k], 0.05, 0.12));
         slots.forEach((s, k) => drawCard(x, items[k], s, 0.05, 0.12, m, out, k));
         break;
@@ -450,7 +477,7 @@ const Engine = (() => {
         paperBg(x, W, H, '#efe6d6');
         x.save(); x.globalAlpha = 0.25; x.strokeStyle = '#b9a98f'; x.lineWidth = Math.max(1, m * 0.0012);
         for (let gy = m * 0.04; gy < H; gy += m * 0.04) { x.beginPath(); x.moveTo(0, gy); x.lineTo(W, gy); x.stroke(); } x.restore();
-        const slots = scatterSlots(W, H, N, r, aspect, 1.0);
+        const slots = scatterSlots(gridCells(), r, mixed ? 0.97 : 1.0);
         slots.forEach((s, k) => fitCard(s, items[k], 0.025, 0));
         slots.forEach((s, k) => {
           s.rot *= 0.7; drawCard(x, items[k], s, 0.025, 0, m, out, k);
@@ -462,7 +489,7 @@ const Engine = (() => {
       }
       case 'film': {
         paperBg(x, W, H, '#0d0d0f');
-        const cells = isMixed(items) ? justified(W, H, items) : grid(W, H, N, aspect), gap = m * 0.03, hole = m * 0.012;
+        const cells = gridCells(), gap = m * 0.03, hole = m * 0.012;
         cells.forEach((c, k) => {
           const ix = c.x + gap, iy = c.y + gap * 1.4, iw = c.w - gap * 2, ih = c.h - gap * 2.8;
           x.save(); x.beginPath(); x.roundRect ? x.roundRect(ix, iy, iw, ih, m * 0.006) : x.rect(ix, iy, iw, ih); x.clip();
@@ -478,7 +505,7 @@ const Engine = (() => {
       }
       case 'joiner': {
         paperBg(x, W, H, '#f4f1ea');
-        const cells = isMixed(items) ? justified(W, H, items) : stagger(W, H, N, r, aspect), base = canvas(W, H), bx = base.getContext('2d');
+        const cells = isMixed(items) ? packCells(W, H, items, seed, ratio) : stagger(W, H, N, r, aspect), base = canvas(W, H), bx = base.getContext('2d');
         cells.forEach((c, k) => { out.scales[k] = drawCover(bx, items[k].img, c.x, c.y, c.w, c.h, items[k].focus, items[k].zoom || 1); out.cells[k] = c; });
         const t = m / (3.6 + 1.4 * P.effect), tiles = [];
         for (let ty = -t * 0.3; ty < H; ty += t * 0.86) for (let tx = -t * 0.3; tx < W; tx += t * 0.86) tiles.push([tx, ty]);
@@ -495,10 +522,10 @@ const Engine = (() => {
       case 'arch': {
         paperBg(x, W, H, '#ece4d6');
         const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(255,255,255,0.25)'); g.addColorStop(1, 'rgba(0,0,0,0.12)'); x.fillStyle = g; x.fillRect(0, 0, W, H);
-        const cells = grid(W, H, N, aspect);
+        const cells = gridCells();
         cells.forEach((c, k) => {
-          const px = c.w * 0.12, py = c.h * 0.08, ax = c.x + px, ay = c.y + py, aw = c.w - px * 2, ah = c.h - py * 2, rad = aw / 2;
-          const path = () => { x.beginPath(); x.moveTo(ax, ay + ah); x.lineTo(ax, ay + rad); x.arc(ax + rad, ay + rad, rad, Math.PI, 0); x.lineTo(ax + aw, ay + ah); x.closePath(); };
+          const px = c.w * 0.12, py = c.h * 0.08, ax = c.x + px, ay = c.y + py, aw = c.w - px * 2, ah = c.h - py * 2, rad = aw / 2, ry = Math.min(rad, ah * 0.5);  // 가로로 긴 칸은 납작한 아치
+          const path = () => { x.beginPath(); x.moveTo(ax, ay + ah); x.lineTo(ax, ay + ry); x.ellipse(ax + rad, ay + ry, rad, ry, 0, Math.PI, 0); x.lineTo(ax + aw, ay + ah); x.closePath(); };
           shadowed(x, m, () => { path(); x.fillStyle = '#c9b98f'; x.fill(); }, 0.025, 0.4);
           x.save(); path(); x.clip(); out.scales[k] = drawCover(x, items[k].img, ax, ay, aw, ah, items[k].focus, items[k].zoom || 1); x.restore();
           path(); x.lineWidth = m * 0.006; x.strokeStyle = '#b8a06a'; x.stroke();
@@ -507,14 +534,16 @@ const Engine = (() => {
         break;
       }
       case 'hero': {
-        out.scales[0] = drawCover(x, items[0].img, 0, 0, W, H, items[0].focus, items[0].zoom || 1); out.cells[0] = { x: 0, y: 0, w: W, h: H };
-        const rest = items.slice(1), n = rest.length; if (!n) break;
+        const b0 = baseIndex(items, W, H), it0 = items[b0];
+        out.scales[b0] = drawCover(x, it0.img, 0, 0, W, H, it0.focus, it0.zoom || 1); out.cells[b0] = { x: 0, y: 0, w: W, h: H };
+        const rest = items.map((it, k) => ({ it, k })).filter((o) => o.k !== b0), n = rest.length; if (!n) break;
         const vertical = H > W, pad = m * 0.03;
         const g = vertical ? x.createLinearGradient(0, H * 0.55, 0, H) : x.createLinearGradient(0, H * 0.5, 0, H);
         g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.55)'); x.fillStyle = g; x.fillRect(0, 0, W, H);
-        const slotW = (W - pad * (n + 1)) / n, slotH = Math.min(slotW / aspect, H * (vertical ? 0.2 : 0.32));
-        const sw = Math.min(slotW, slotH * aspect), total = sw * n + pad * (n - 1), x0 = (W - total) / 2, y0 = H - pad * 1.4 - slotH;
-        rest.forEach((it, i) => drawCard(x, it, { cx: x0 + i * (sw + pad) + sw / 2, cy: y0 + slotH / 2, w: sw, h: slotH, rot: (r() - 0.5) * 0.06 }, 0.04, 0, m, out, i + 1));
+        const asps = rest.map((o) => (mixed ? aspOf(o.it) : aspect)), sumA = asps.reduce((a, b) => a + b, 0);  // 높이는 같게, 폭은 사진 비율대로
+        const slotH = Math.min((W - pad * (n + 1)) / sumA, H * (vertical ? 0.2 : 0.32)), total = slotH * sumA + pad * (n - 1), y0 = H - pad * 1.4 - slotH;
+        let sx = (W - total) / 2;
+        rest.forEach((o, i) => { const sw = slotH * asps[i]; drawCard(x, o.it, { cx: sx + sw / 2, cy: y0 + slotH / 2, w: sw, h: slotH, rot: (r() - 0.5) * 0.06 }, 0.04, 0, m, out, o.k); sx += sw + pad; });
         break;
       }
     }
@@ -522,17 +551,18 @@ const Engine = (() => {
 
   /* ---------- 공개 함수 ---------- */
   // items: [{img, focus, zoom, info}], P: 사용자 조절값(1 = 기본)
-  function render(target, W, H, items, styleId, P, seed) {
+  // ratio: 작품의 정확한 가로/세로 비율. 미리보기와 저장본의 배치가 똑같도록 항상 같은 값을 넘김
+  function render(target, W, H, items, styleId, P, seed, ratio = W / H) {
     const st = STYLES.find((s) => s.id === styleId) || STYLES[0];
     const x = target.getContext('2d');
     x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.filter = 'none'; x.clearRect(0, 0, W, H); x.restore();
     const avg = [0, 1, 2].map((c) => items.reduce((a, it) => a + it.info.avg[c], 0) / items.length);
     const out = { avg };
-    if (st.kind === 'region') renderRegion(x, W, H, items, st, P, seed, out); else renderDirect(x, W, H, items, st, P, seed, out);
+    if (st.kind === 'region') renderRegion(x, W, H, items, st, P, seed, out, ratio); else renderDirect(x, W, H, items, st, P, seed, out, ratio);
     finish(x, W, H, st, P, avg);
     return out;  // cells(칸 위치), scales(사진별 배율) — 화면에서 칸 선택·확대 경고에 사용
   }
 
-  return { STYLES, analyze, autoOrder, render, rng };
+  return { STYLES, analyze, autoOrder, render, rng, pack };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

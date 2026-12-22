@@ -27,6 +27,7 @@
   const toast = (msg, ms = 2600) => { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms); };
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const outSize = () => { const s = SIZES.find((z) => z[0] === S.size); return s[0] === 'custom' ? [S.customW, S.customH] : [s[2], s[3]]; };
+  const outRatio = () => { const [w, h] = outSize(); return w / h; };
   const styleOf = (id) => Engine.STYLES.find((s) => s.id === id) || Engine.STYLES[0];
   async function sha(blob) {
     if (!crypto.subtle) return uid();
@@ -118,7 +119,7 @@
         const c = $('#preview'); c.width = pw; c.height = ph;
         c.style.width = Math.round(W * fit) + 'px'; c.style.height = Math.round(H * fit) + 'px';
         S.previewW = pw;
-        S.lastOut = Engine.render(c, pw, ph, items(), S.styleId, S.P, S.seed);
+        S.lastOut = Engine.render(c, pw, ph, items(), S.styleId, S.P, S.seed, outRatio());
         if (S.sel >= 0) drawSelection();
         updateSaveInfo(); renderPhotoList();
       } catch (e) { console.error(e); toast('그리기 중 문제가 생겼어요: ' + e.message, 5000); }
@@ -212,7 +213,7 @@
     const step = (i) => {
       if (job !== thumbJob || i >= cards.length) return;
       const c = cards[i].querySelector('canvas'); c.width = tw; c.height = th;
-      try { Engine.render(c, tw, th, its, cards[i].dataset.id, S.P, S.seed); } catch (e) { console.warn(e); }
+      try { Engine.render(c, tw, th, its, cards[i].dataset.id, S.P, S.seed, outRatio()); } catch (e) { console.warn(e); }
       setTimeout(() => step(i + 1), 0);
     };
     step(0);
@@ -254,7 +255,7 @@
     await new Promise((r) => setTimeout(r, 30));
     try {
       const c = document.createElement('canvas'); c.width = W; c.height = H;
-      Engine.render(c, W, H, items(), S.styleId, S.P, S.seed);
+      Engine.render(c, W, H, items(), S.styleId, S.P, S.seed, outRatio());
       const type = S.fmt === 'png' ? 'image/png' : 'image/jpeg';
       const blob = await new Promise((r) => c.toBlob(r, type, S.quality / 100));
       c.width = c.height = 1;
@@ -283,7 +284,7 @@
 
   async function thumbDataUrl() {
     const [W, H] = outSize(), s = 240 / Math.max(W, H), c = document.createElement('canvas'); c.width = Math.round(W * s); c.height = Math.round(H * s);
-    Engine.render(c, c.width, c.height, items(), S.styleId, S.P, S.seed);
+    Engine.render(c, c.width, c.height, items(), S.styleId, S.P, S.seed, outRatio());
     return c.toDataURL('image/jpeg', 0.7);
   }
   async function saveWork(silent) {
