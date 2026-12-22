@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#13151d">
+<title>선명 꼴라쥬</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand"><span class="logo">C</span><h1>선명 꼴라쥬</h1></div>
+    <div class="top-actions">
+      <span id="syncStatus" class="sync"><i class="dot off"></i><span>기기에 저장</span></span>
+      <button id="installBtn" class="ghost small" hidden>앱으로 설치</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- 사진 -->
+    <section class="panel" id="panel-photos" data-panel="photos">
+      <div class="panel-head"><h2>사진</h2><span id="photoCount" class="muted">0장</span></div>
+      <label class="drop" id="drop">
+        <input id="fileInput" type="file" accept="image/*" multiple hidden>
+        <strong>+ 사진 추가</strong>
+        <span>여기로 끌어다 놓거나 눌러서 고르기</span>
+      </label>
+      <div class="row gap">
+        <button id="autoOrderBtn" class="ghost small">색 흐름으로 자동 순서</button>
+        <button id="clearBtn" class="ghost small danger">모두 빼기</button>
+      </div>
+      <ol id="photoList" class="photo-list"></ol>
+      <p class="hint">업스케일하지 않아요. 칸보다 작은 사진이 있으면 노란색으로 알려 드려요.</p>
+    </section>
+
+    <!-- 미리보기 -->
+    <section class="stage-wrap">
+      <div class="toolbar">
+        <button id="shuffleBtn" class="primary">다시 섞기</button>
+        <button id="prevStyle" class="ghost" aria-label="이전 스타일">‹</button>
+        <span id="styleName" class="style-name">수채 안개</span>
+        <button id="nextStyle" class="ghost" aria-label="다음 스타일">›</button>
+        <span id="busy" class="muted small-text" hidden>그리는 중…</span>
+      </div>
+      <div class="stage" id="stage">
+        <canvas id="preview" aria-label="꼴라쥬 미리보기"></canvas>
+        <div id="empty" class="empty">
+          <p><strong>사진을 2장 이상 넣어 주세요</strong></p>
+          <p class="muted">비슷한 분위기의 사진을 여러 장 넣으면 한 장의 작품으로 이어 드려요.</p>
+          <button id="emptyAdd" class="primary">사진 고르기</button>
+        </div>
+      </div>
+      <div id="selBar" class="selbar" hidden>
+        <span id="selName">선택한 사진</span>
+        <label>확대 <input id="selZoom" type="range" min="1" max="2.5" step="0.01" value="1"></label>
+        <button id="selReset" class="ghost small">위치 원래대로</button>
+        <button id="selClose" class="ghost small" aria-label="선택 해제">닫기</button>
+      </div>
+      <p class="hint center" id="stageHint">미리보기에서 사진을 누르고 끌면 보이는 위치를, 휠이나 확대 막대로 크기를 바꿀 수 있어요.</p>
+    </section>
+
+    <div class="side">
+    <!-- 스타일 -->
+    <section class="panel" id="panel-style" data-panel="style">
+      <div class="panel-head"><h2>스타일 20가지</h2></div>
+      <div id="styleGrid" class="style-grid"></div>
+      <p id="styleDesc" class="hint"></p>
+    </section>
+
+    <!-- 조절·저장 -->
+    <section class="panel" id="panel-adjust" data-panel="adjust">
+      <div class="panel-head"><h2>크기</h2></div>
+      <div id="sizeGrid" class="size-grid"></div>
+      <div id="customSize" class="row gap" hidden>
+        <label class="num">가로 <input id="customW" type="number" min="200" max="12000" value="3000"></label>
+        <label class="num">세로 <input id="customH" type="number" min="200" max="12000" value="2000"></label>
+      </div>
+
+      <div class="panel-head"><h2>이음새·마감</h2><button id="resetParams" class="ghost small">기본값</button></div>
+      <div id="sliders" class="sliders"></div>
+
+      <div class="panel-head"><h2>저장</h2></div>
+      <div class="row gap">
+        <label class="radio"><input type="radio" name="fmt" value="jpg" checked> JPG</label>
+        <label class="radio"><input type="radio" name="fmt" value="png"> PNG</label>
+        <label class="grow">품질 <span id="qVal">92</span><input id="quality" type="range" min="70" max="100" value="92"></label>
+      </div>
+      <label class="check"><input id="toDrive" type="checkbox" checked> 구글 드라이브에도 저장 (연결했을 때)</label>
+      <button id="saveBtn" class="primary big">4K로 저장하기</button>
+      <p id="saveInfo" class="hint"></p>
+    </section>
+
+    <!-- 내 작품 · 드라이브 -->
+    <section class="panel" id="panel-works" data-panel="works">
+      <div class="panel-head"><h2>내 작품</h2><button id="saveWorkBtn" class="ghost small">지금 상태 보관</button></div>
+      <ul id="workList" class="work-list"></ul>
+      <div class="panel-head"><h2>구글 드라이브</h2></div>
+      <div id="driveBox" class="drive-box">
+        <p class="hint" id="driveText">드라이브에 연결하면 작품 목록(collage.json)·원본 사진·결과물이 내 드라이브 '선명 꼴라쥬' 폴더에 저장되고, PC·노트북·휴대폰이 자동으로 맞춰져요.</p>
+        <label class="field">OAuth 클라이언트 ID<input id="clientId" type="text" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off"></label>
+        <div class="row gap">
+          <button id="driveConnect" class="primary small">드라이브 연결</button>
+          <button id="driveSyncNow" class="ghost small" hidden>지금 동기화</button>
+          <button id="driveDisconnect" class="ghost small" hidden>연결 끊기</button>
+        </div>
+        <p class="hint">인터넷 주소(duulnet-dev.github.io)에서는 ID가 이미 들어 있어서 "드라이브 연결"만 누르면 돼요.</p>
+      </div>
+    </section>
+    </div>
+  </main>
+
+  <nav class="tabs" id="tabs" aria-label="화면 전환">
+    <button data-tab="photos">사진</button>
+    <button data-tab="style" class="on">스타일</button>
+    <button data-tab="adjust">조절·저장</button>
+    <button data-tab="works">작품</button>
+  </nav>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="engine.js"></script>
+<script src="store.js"></script>
+<script src="drive.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
